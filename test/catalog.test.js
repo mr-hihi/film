@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readCatalog } = require('../lib/catalog');
+const { readCatalog, readSeriesCatalog } = require('../lib/catalog');
 const { playerForExt } = require('../lib/players');
 
 function writeCatalogFile(content) {
@@ -26,7 +26,7 @@ test('readCatalog returns the movies in file order with their four fields', () =
 });
 
 test('readCatalog tidies ext and text, and drops fields outside the format', () => {
-  const messy = { title: '  Phim A ', url: ' https://example.com/a ', ext: '.MP4', genres: [' Hài '], year: 2020 };
+  const messy = { title: '  Phim A ', url: ' https://example.com/a ', ext: '.MP4', genres: [' Hài '], source: 'https://example.com/phim/a/' };
 
   const [movie] = readCatalog(writeCatalogFile([messy]));
 
@@ -42,6 +42,25 @@ test('readCatalog keeps the thumbnail and subtitle links of a movie that has the
   assert.equal(movie.subtitle, 'https://example.com/a.srt');
   assert.equal('thumbnail' in plainMovie, false);
   assert.equal('subtitle' in plainMovie, false);
+});
+
+test('readCatalog keeps the year, rating and description of a movie that has them', () => {
+  const withDetails = { ...VALID_MOVIE, year: 2024, rating: 0, description: ' Một gia đình nhỏ. ' };
+
+  const [movie, plainMovie] = readCatalog(writeCatalogFile([withDetails, VALID_MOVIE]));
+
+  assert.deepEqual(movie, { ...VALID_MOVIE, year: 2024, rating: 0, description: 'Một gia đình nhỏ.' });
+  assert.deepEqual(plainMovie, VALID_MOVIE);
+});
+
+test('readCatalog keeps the countries of a movie that has them', () => {
+  const withCountries = { ...VALID_MOVIE, countries: [' Hàn Quốc ', 'Mỹ'] };
+
+  const [movie, plainMovie, emptyList] = readCatalog(writeCatalogFile([withCountries, VALID_MOVIE, { ...VALID_MOVIE, countries: [] }]));
+
+  assert.deepEqual(movie.countries, ['Hàn Quốc', 'Mỹ']);
+  assert.equal('countries' in plainMovie, false);
+  assert.equal('countries' in emptyList, false);
 });
 
 test('readCatalog treats a movie without genres as having none', () => {
@@ -63,9 +82,15 @@ test('readCatalog names the movie and the problem when a movie does not fit the 
     [{ ...VALID_MOVIE, ext: 'constructor' }, /has ext "constructor", which no player handles/],
     [{ ...VALID_MOVIE, genres: 'Hài' }, /Movie #2 \("Phim A"\) in .* needs "genres" as an array/],
     [{ ...VALID_MOVIE, genres: ['Hài', 3] }, /needs "genres" as an array/],
+    [{ ...VALID_MOVIE, countries: 'Mỹ' }, /Movie #2 \("Phim A"\) in .* needs "countries" as an array/],
     [{ ...VALID_MOVIE, thumbnail: '' }, /Movie #2 \("Phim A"\) in .* has an empty "thumbnail"/],
     [{ ...VALID_MOVIE, thumbnail: 5 }, /has an empty "thumbnail"/],
     [{ ...VALID_MOVIE, subtitle: ' ' }, /Movie #2 \("Phim A"\) in .* has an empty "subtitle"/],
+    [{ ...VALID_MOVIE, description: '' }, /Movie #2 \("Phim A"\) in .* has an empty "description"/],
+    [{ ...VALID_MOVIE, year: '2024' }, /Movie #2 \("Phim A"\) in .* needs "year" as a whole number/],
+    [{ ...VALID_MOVIE, year: 2024.5 }, /needs "year" as a whole number/],
+    [{ ...VALID_MOVIE, rating: '9' }, /Movie #2 \("Phim A"\) in .* needs "rating" as a number from 0 to 10/],
+    [{ ...VALID_MOVIE, rating: 11 }, /needs "rating" as a number from 0 to 10/],
     ['just a link', /Movie #2 in .* must be an object/],
   ];
   for (const [badMovie, expectedError] of cases) {
@@ -76,6 +101,72 @@ test('readCatalog names the movie and the problem when a movie does not fit the 
 test('readCatalog rejects a file that is not a JSON array', () => {
   assert.throws(() => readCatalog(writeCatalogFile('[{ "title": "Phim A", }]')), /movies\.json is not valid JSON/);
   assert.throws(() => readCatalog(writeCatalogFile({ movies: [] })), /must hold a JSON array of movies/);
+});
+
+const VALID_SERIES = {
+  title: 'Bộ A',
+  ext: 'm3u8',
+  genres: ['Hài'],
+  episodes: [{ name: '1', url: 'https://example.com/a/1.m3u8' }, { name: '2', url: 'https://example.com/a/2.m3u8' }],
+};
+
+test('readSeriesCatalog returns the series in file order with their episodes and drops fields outside the format', () => {
+  const messy = {
+    title: ' Bộ B ',
+    ext: '.M3U8',
+    countries: [' Trung Quốc '],
+    year: 2026,
+    rating: 9.9,
+    description: ' Nhiều tập. ',
+    thumbnail: ' https://example.com/b.jpg ',
+    subtitle: 'https://example.com/b.vtt',
+    source: 'https://example.com/phim/b/',
+    episodes: [
+      { name: ' 01 ', url: ' https://example.com/b/1.m3u8 ', subtitle: ' https://example.com/b/1.vtt ', note: 'x' },
+      { url: 'https://example.com/b/2.m3u8' },
+    ],
+  };
+
+  const series = readSeriesCatalog(writeCatalogFile([VALID_SERIES, messy]));
+
+  assert.deepEqual(series, [VALID_SERIES, {
+    title: 'Bộ B',
+    ext: 'm3u8',
+    genres: [],
+    countries: ['Trung Quốc'],
+    year: 2026,
+    rating: 9.9,
+    description: 'Nhiều tập.',
+    thumbnail: 'https://example.com/b.jpg',
+    episodes: [
+      { name: '01', url: 'https://example.com/b/1.m3u8', subtitle: 'https://example.com/b/1.vtt' },
+      { name: '2', url: 'https://example.com/b/2.m3u8' },
+    ],
+  }]);
+});
+
+test('readSeriesCatalog returns no series when the file does not exist', () => {
+  assert.deepEqual(readSeriesCatalog(path.join(os.tmpdir(), 'film-no-such-series.json')), []);
+});
+
+test('readSeriesCatalog names the series and the problem when a series does not fit the format', () => {
+  const [firstEpisode] = VALID_SERIES.episodes;
+  const cases = [
+    [{ ...VALID_SERIES, title: '' }, /Series #2 in .* needs a "title"/],
+    [{ ...VALID_SERIES, ext: 'avi' }, /Series #2 \("Bộ A"\) in .* has ext "avi", which no player handles/],
+    [{ ...VALID_SERIES, rating: 11 }, /needs "rating" as a number from 0 to 10/],
+    [{ ...VALID_SERIES, episodes: undefined }, /Series #2 \("Bộ A"\) in .* needs "episodes" as an array/],
+    [{ ...VALID_SERIES, episodes: [] }, /needs "episodes" as an array .* with at least one episode/],
+    [{ ...VALID_SERIES, episodes: [firstEpisode, 'https://example.com/a/2.m3u8'] }, /has episode #2, which must be an object/],
+    [{ ...VALID_SERIES, episodes: [firstEpisode, { name: '2' }] }, /Series #2 \("Bộ A"\) in .* has episode #2, which needs a "url"/],
+    [{ ...VALID_SERIES, episodes: [{ ...firstEpisode, name: 1 }] }, /has episode #1, which needs "name" as text/],
+    [{ ...VALID_SERIES, episodes: [{ ...firstEpisode, subtitle: '' }] }, /has episode #1, which has an empty "subtitle"/],
+    ['just a link', /Series #2 in .* must be an object/],
+  ];
+  for (const [badSeries, expectedError] of cases) {
+    assert.throws(() => readSeriesCatalog(writeCatalogFile([VALID_SERIES, badSeries])), expectedError);
+  }
+  assert.throws(() => readSeriesCatalog(writeCatalogFile({ series: [] })), /must hold a JSON array of series/);
 });
 
 test('playerForExt picks the HLS player for m3u8 and the native player for video files', () => {

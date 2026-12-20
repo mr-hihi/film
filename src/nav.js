@@ -63,4 +63,13 @@
     target.focus();
     event.preventDefault();
   });
+
+  // The player page links back with the movie id after "#": the viewer continues from the card they opened.
+  var openedMovie = /^#([a-z0-9-]+)$/.exec(location.hash);
+  var openedCard = openedMovie && document.querySelector('a[href*="m/' + openedMovie[1] + '.html#"]');
+  if (openedCard) {
+    openedCard.focus();
+    // Focus alone leaves the card at the edge of the screen, with its outline cut off.
+    window.scrollBy(0, centerOf(openedCard.getBoundingClientRect()).y - window.innerHeight / 2);
+  }
 })();

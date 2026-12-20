@@ -13,10 +13,25 @@
   var KEY_FAST_FORWARD = 417;
   var SEEK_SECONDS = 10;
   var HLS_MIME_TYPE = 'application/vnd.apple.mpegurl';
+  var LIST_PAGE_AFTER_HASH = /^#((s\/)?([gc]\/[a-z0-9-]+\/)?(index|p\d+)\.html)$/;
 
   var video = document.getElementById('v');
   var backLink = document.getElementById('back');
+  var infoColumn = backLink.parentNode;
+  var playingEpisodeLink = document.querySelector('#eps .on');
   var hlsJsStarted = false;
+  // A card links here with its list page after "#", so the way back is the genre and page the viewer left, not page 1.
+  var listPage = LIST_PAGE_AFTER_HASH.exec(location.hash);
+
+  function isLinkFocused() {
+    return document.activeElement && document.activeElement.tagName === 'A';
+  }
+
+  // An episode takes this page's place in history, so the remote's Back key leaves the series
+  // instead of stepping back through every episode watched; the list page rides along.
+  function openEpisode(episodeUrl) {
+    location.replace(episodeUrl + (listPage ? '#' + listPage[1] : ''));
+  }
 
   function play() {
     var started = video.play();
@@ -45,9 +60,10 @@
   }
 
   function reportSubtitleFailure() {
-    var notice = document.createElement('span');
-    notice.appendChild(document.createTextNode(' · Không tải được phụ đề'));
-    backLink.parentNode.appendChild(notice);
+    var notice = document.createElement('p');
+    notice.className = 'facts';
+    notice.appendChild(document.createTextNode('Không tải được phụ đề'));
+    infoColumn.appendChild(notice);
   }
 
   function attachSubtitle(subtitleUrl) {
@@ -70,34 +86,53 @@
 
   document.addEventListener('keydown', function (event) {
     var key = event.keyCode;
-    var backLinkFocused = document.activeElement === backLink;
 
-    if (key === KEY_UP) backLink.focus();
-    else if (key === KEY_DOWN) video.focus();
-    else if (key === KEY_PLAY) play();
+    if (key === KEY_PLAY) play();
     else if (key === KEY_PAUSE || key === KEY_STOP) video.pause();
     else if (key === KEY_REWIND) seekBy(-SEEK_SECONDS);
     else if (key === KEY_FAST_FORWARD) seekBy(SEEK_SECONDS);
-    else if (backLinkFocused) return;
+    // On a link, Enter opens it and nav.js moves the arrows between the links of the info column.
+    else if (isLinkFocused()) return;
+    else if (key === KEY_UP) (playingEpisodeLink || backLink).focus();
+    else if (key === KEY_DOWN) video.focus();
     else if (key === KEY_ENTER && video.paused) play();
     else if (key === KEY_ENTER) video.pause();
     else if (key === KEY_LEFT) seekBy(-SEEK_SECONDS);
     else if (key === KEY_RIGHT) seekBy(SEEK_SECONDS);
     else return;
 
-    // The built-in video controls would handle the same key a second time.
+    // The built-in video controls, and nav.js, would handle the same key a second time.
     event.preventDefault();
+    event.stopPropagation();
   }, true);
 
-  backLink.addEventListener('click', function (event) {
-    var siteOrigin = location.protocol + '//' + location.host + '/';
-    var cameFromThisSite = document.referrer.indexOf(siteOrigin) === 0;
-    // Going back in history returns to the genre and page the viewer left, not to page 1.
-    if (cameFromThisSite) {
-      event.preventDefault();
-      history.back();
-    }
+  // Runs after nav.js: an arrow it left alone found no link that way, and right of or below the links is the video.
+  document.addEventListener('keydown', function (event) {
+    var key = event.keyCode;
+    if (event.defaultPrevented || !isLinkFocused() || (key !== KEY_RIGHT && key !== KEY_DOWN)) return;
+    video.focus();
+    event.preventDefault();
   });
+
+  if (listPage) {
+    // The movie id after "#" lets the list page put the focus back on this movie's card.
+    backLink.href = backLink.getAttribute('data-root') + listPage[1] + '#' + backLink.getAttribute('data-movie');
+    backLink.addEventListener('click', function (event) {
+      // The list takes this page's place in history, so the remote's Back key does not reopen the movie.
+      event.preventDefault();
+      location.replace(backLink.href);
+    });
+  }
+
+  infoColumn.addEventListener('click', function (event) {
+    var link = event.target;
+    if (link.tagName !== 'A' || link === backLink) return;
+    event.preventDefault();
+    openEpisode(link.href);
+  });
+
+  var nextEpisodeUrl = video.getAttribute('data-next');
+  if (nextEpisodeUrl) video.addEventListener('ended', function () { openEpisode(nextEpisodeUrl); });
 
   var movieUrl = video.getAttribute('src');
   // The page names the player from the movie's "ext", since a link may not end in ".m3u8".
