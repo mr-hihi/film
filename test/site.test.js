@@ -6,7 +6,7 @@ const path = require('node:path');
 const { renderSite, visiblePageNumbers } = require('../lib/site');
 
 const CONFIG = { siteTitle: 'Rạp Nhà', pageSize: 24 };
-const SITE_ASSETS = ['style.css', 'nav.js', 'player.js', 'hls.light.min.js'];
+const SITE_ASSETS = ['style.css', 'nav.js', 'player.js', 'hls.light.min.js', 'robots.txt'];
 const MOVIE_HOST = 'https://example.com/';
 
 function makeMovies(count, genres, titlePrefix = 'Phim') {
@@ -95,6 +95,15 @@ test('every link and asset in every page points at a generated page or a site as
     }
   }
   assert.ok(checkedLinks > pages.length);
+});
+
+test('every page tells search engines not to index it', () => {
+  const movies = [...makeMovies(30, ['Hành động']), { title: 'Phim HLS', url: `${MOVIE_HOST}hls/index.m3u8`, ext: 'm3u8' }];
+  const pages = renderSite(movies, CONFIG);
+
+  for (const page of pages) {
+    assert.ok(page.html.includes('<meta name="robots" content="noindex,nofollow">'), `${page.path} can be indexed`);
+  }
 });
 
 test('the pager links to the previous and next page and marks the current one', () => {
