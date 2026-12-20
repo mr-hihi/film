@@ -8,6 +8,7 @@ const {
   readMovieDetails,
   readWatchPage,
   addCrawledMovies,
+  isSeriesToCrawl,
   hasEveryReleasedEpisode,
   findNewEpisodes,
   addNewEpisodes,
@@ -210,6 +211,30 @@ test('addCrawledMovies appends new series, which have no url of their own', () =
   ];
 
   assert.deepEqual(addCrawledMovies(catalog, crawledSeries), [...catalog, crawledSeries[1], crawledSeries[2]]);
+});
+
+test('isSeriesToCrawl takes the English-speaking, Korean, Chinese-speaking and Japanese series only', () => {
+  for (const country of ['Âu Mỹ', 'Mỹ', 'Anh', 'Canada', 'Úc', 'Hàn Quốc', 'Trung Quốc', 'Hồng Kông', 'Đài Loan', 'Nhật Bản']) {
+    assert.equal(isSeriesToCrawl({ countries: [country], year: 2024 }), true, country);
+  }
+  for (const country of ['Thái Lan', 'Việt Nam', 'Pháp', 'Ấn Độ', 'Quốc Gia Khác']) {
+    assert.equal(isSeriesToCrawl({ countries: [country], year: 2024 }), false, country);
+  }
+});
+
+test('isSeriesToCrawl needs one such country among those of a series, in any letter case', () => {
+  assert.equal(isSeriesToCrawl({ countries: ['Pháp', 'Mỹ'] }), true);
+  assert.equal(isSeriesToCrawl({ countries: ['hàn quốc'] }), true);
+  assert.equal(isSeriesToCrawl({ countries: ['Pháp', 'Thái Lan'] }), false);
+  assert.equal(isSeriesToCrawl({ countries: [] }), false);
+  assert.equal(isSeriesToCrawl({ countries: undefined }), false);
+});
+
+test('isSeriesToCrawl leaves out a series from before 2000 and takes one whose year is unknown', () => {
+  assert.equal(isSeriesToCrawl({ countries: ['Mỹ'], year: 1999 }), false);
+  assert.equal(isSeriesToCrawl({ countries: ['Mỹ'], year: 2000 }), true);
+  assert.equal(isSeriesToCrawl({ countries: ['Mỹ'], year: undefined }), true);
+  assert.equal(isSeriesToCrawl({ countries: ['Thái Lan'], year: undefined }), false);
 });
 
 test('hasEveryReleasedEpisode compares the episodes held with the number the list page shows', () => {

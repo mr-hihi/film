@@ -11,6 +11,7 @@ const {
   readMovieDetails,
   readWatchPage,
   addCrawledMovies,
+  isSeriesToCrawl,
   hasEveryReleasedEpisode,
   findNewEpisodes,
   addNewEpisodes,
@@ -26,6 +27,9 @@ const PAUSE_BEFORE_RETRY_MS = 2000;
 const ATTEMPTS_PER_PAGE = 4;
 const HLS_EXT = 'm3u8';
 const DETAILS_FLAG = '--details';
+const NEW_ONLY_FLAG = '--new';
+// A --new crawl ends once it meets this many titles in a row that the catalog already holds.
+const KNOWN_TITLES_ENDING_NEW_ONLY_CRAWL = 12;
 const DETAIL_PAGES_PER_SAVE = 20;
 
 function readOption(argv, flag) {
@@ -92,7 +96,7 @@ async function crawlEpisodes(listedEpisodes, watchPagesAlreadyRead) {
   return episodes.filter(Boolean);
 }
 
-/** Returns a movie or a series as a catalog entry, that it is blacklisted, or the reason it cannot become an entry. */
+/** Returns a movie or a series as a catalog entry, that it is blacklisted or a series left out by its country or year, or the reason it cannot become an entry. */
 async function crawlListedMovie({ pageUrl, poster }, blacklist) {
   const details = readMovieDetails(await downloadPage(pageUrl), pageUrl);
   if (!details.title) return { skipped: 'no title on the movie page' };
@@ -105,6 +109,8 @@ async function crawlListedMovie({ pageUrl, poster }, blacklist) {
   const entry = { title: details.title };
   let episodes;
   if (watchPage.isSeries) {
+    // Decided before the episodes, which are most of a series' downloads.
+    if (!isSeriesToCrawl(details)) return { seriesLeftOut: true };
     episodes = await crawlEpisodes(watchPage.episodes, new Map([[details.watchPageUrl, watchPage]]));
     if (episodes.length === 0) return { skipped: `no HLS stream on any of its ${watchPage.episodes.length} episodes` };
     const missingEpisodes = watchPage.episodes.length - episodes.length;
@@ -138,7 +144,7 @@ async function crawlNewEpisodes(series) {
 
 /**
  * What crawling one title of a list page led to, under one key: movie or series (a new catalog entry),
- * grownSeries with its seriesIndex, or alreadyInCatalog, blacklisted, skipped or failed.
+ * grownSeries with its seriesIndex, or alreadyInCatalog, blacklisted, seriesLeftOut, skipped or failed.
  */
 async function crawlListedTitle(listedMovie, catalogs, blacklist) {
   const seriesIndex = catalogs.series.findIndex((series) => series.source === listedMovie.pageUrl);
@@ -155,6 +161,8 @@ async function crawlListedTitle(listedMovie, catalogs, blacklist) {
       return grownSeries === knownSeries ? { alreadyInCatalog: true } : { grownSeries, seriesIndex };
     }
     const result = await crawlListedMovie(listedMovie, blacklist);
+    // The site can list one movie under a second page: the catalog holds its stream already.
+    if (result.movie && catalogs.movies.some((movie) => movie.url === result.movie.url)) return { alreadyInCatalog: true };
     if (result.skipped) console.log(`  skipped ${listedMovie.pageUrl}: ${result.skipped}`);
     return result;
   } catch (error) {
@@ -205,14 +213,19 @@ async function fillCatalogDetails(catalogFile, readValidated) {
 }
 
 /**
- * Walks one list page by page. New movies go to catalogs.movies and new series to catalogs.series; a series
- * already there gains the episodes that have come out since. Both files are saved after each list page.
+ * Walks one list page by page, from firstPage for pageCount pages. New movies go to catalogs.movies and new
+ * series to catalogs.series; a series already there gains the episodes that have come out since. Both files
+ * are saved after each list page. With newOnly the walk ends where the titles crawled before begin.
  */
-async function crawlList(listUrl, pageLimit, catalogs, blacklist, config) {
-  const counts = { movies: 0, series: 0, seriesWithNewEpisodes: 0, alreadyInCatalog: 0, blacklisted: 0, skipped: 0, failed: 0 };
+async function crawlList(listUrl, { firstPage, pageCount, newOnly }, catalogs, blacklist, config) {
+  const counts = {
+    movies: 0, series: 0, seriesWithNewEpisodes: 0, alreadyInCatalog: 0, blacklisted: 0, seriesLeftOut: 0, skipped: 0, failed: 0,
+  };
 
-  let lastPageNumber = 1;
-  for (let pageNumber = 1; pageNumber <= Math.min(lastPageNumber, pageLimit); pageNumber++) {
+  const lastPageWanted = firstPage + pageCount - 1;
+  let lastPageNumber = firstPage;
+  let knownTitlesInARow = 0;
+  for (let pageNumber = firstPage; pageNumber <= Math.min(lastPageNumber, lastPageWanted); pageNumber++) {
     const list = readMovieList(await downloadPage(listPageUrl(listUrl, pageNumber)), listUrl);
     // The last page links to no later page, so its own count is one short.
     lastPageNumber = Math.max(lastPageNumber, list.lastPageNumber);
@@ -229,6 +242,7 @@ async function crawlList(listUrl, pageLimit, catalogs, blacklist, config) {
         seriesWithNewEpisodes++;
       } else if (result.alreadyInCatalog) counts.alreadyInCatalog++;
       else if (result.blacklisted) counts.blacklisted++;
+      else if (result.seriesLeftOut) counts.seriesLeftOut++;
       else if (result.skipped) counts.skipped++;
       else counts.failed++;
     }
@@ -246,15 +260,27 @@ async function crawlList(listUrl, pageLimit, catalogs, blacklist, config) {
     if (added.movies > 0) saveCatalog(config.catalogFile, catalogs.movies);
     if (added.series > 0 || seriesWithNewEpisodes > 0) saveCatalog(config.seriesFile, catalogs.series);
     console.log(
-      `Page ${pageNumber}/${Math.min(lastPageNumber, pageLimit)}: ${added.movies} movies and ${added.series} series added, ` +
+      `Page ${pageNumber}/${Math.min(lastPageNumber, lastPageWanted)}: ${added.movies} movies and ${added.series} series added, ` +
         `${seriesWithNewEpisodes} series gained episodes`,
     );
+
+    // A list shows its latest titles first, so a run of known titles marks where the previous crawl began.
+    // A title that cannot be added says nothing either way: it may be new, or one skipped every time.
+    for (const result of results) {
+      if (result.alreadyInCatalog) knownTitlesInARow++;
+      else if (result.movie || result.series || result.grownSeries || result.failed) knownTitlesInARow = 0;
+    }
+    if (newOnly && knownTitlesInARow >= KNOWN_TITLES_ENDING_NEW_ONLY_CRAWL) {
+      console.log(`Stopped after page ${pageNumber}: the last ${knownTitlesInARow} titles the crawl could add are already in the catalog.`);
+      break;
+    }
   }
 
   console.log(
     `Crawled ${listUrl}: ${counts.movies} movies and ${counts.series} series added, ` +
       `${counts.seriesWithNewEpisodes} series gained episodes, ${counts.alreadyInCatalog} already in the catalog, ` +
-      `${counts.blacklisted} blacklisted, ${counts.skipped} skipped, ${counts.failed} failed.`,
+      `${counts.blacklisted} blacklisted, ${counts.seriesLeftOut} series left out by country or year, ` +
+      `${counts.skipped} skipped, ${counts.failed} failed.`,
   );
 }
 
@@ -267,14 +293,18 @@ async function main() {
   }
 
   const listUrl = readOption(process.argv, '--list') || DEFAULT_LIST_URL;
-  const pageLimit = Number(readOption(process.argv, '--pages')) || Infinity;
+  const pagesToRead = {
+    firstPage: Number(readOption(process.argv, '--from-page')) || 1,
+    pageCount: Number(readOption(process.argv, '--pages')) || Infinity,
+    newOnly: process.argv.includes(NEW_ONLY_FLAG),
+  };
   const catalogs = {
     movies: readCatalogAsWritten(config.catalogFile, readCatalog),
     series: readCatalogAsWritten(config.seriesFile, readSeriesCatalog),
   };
   const blacklist = readBlacklist(config.blacklistFile);
 
-  await crawlList(listUrl, pageLimit, catalogs, blacklist, config);
+  await crawlList(listUrl, pagesToRead, catalogs, blacklist, config);
   console.log(`The catalog now holds ${catalogs.movies.length} movies and ${catalogs.series.length} series.`);
 }
 

@@ -95,9 +95,17 @@ The player is chosen by `ext`, not by the end of the link, so a link without `.m
 | Key | Meaning |
 |---|---|
 | `siteTitle` | Title shown at the top of the page |
-| `pageSize` | Movies per page |
+| `pageSize` | Movies per page, and the most results the search page shows |
 | `port` | Port of `npm run serve` |
 | `password` | Password asked before the site opens; leave it out, or empty, for a site without one |
+
+### Search
+
+"Tìm kiếm" in the first menu row opens the search page. Type part of a title, with or without the Vietnamese marks ("nguoi nhen" finds "Người Nhện"); the results appear as you type and cover movies and series together. A title is found when it contains every word typed, in any order. The page shows the first `pageSize` results in list order and says how many there are, so type more to narrow them down.
+
+A result opens the movie's normal player page, and the back button there leads to the page of the movie list (or series list) that holds the movie, as if it had been opened from that list. The remote's Back key returns to the search results.
+
+This is the only page that needs JavaScript: the site is static files, so the browser does the searching, over a copy of the titles the build puts in the page.
 
 ### Password
 
@@ -113,6 +121,8 @@ This keeps a passer-by out; it does not protect the list. The check runs in the 
 | `npm run serve` | Runs the server the TV opens |
 | `npm run crawl` | Reads motchill's cinema list and adds the new movies to `data/movies.json` |
 | `npm run crawl -- --list <url>` | Reads another list of motchill, such as its series list; a series it finds goes to `data/series.json`, and one already there gains its new episodes |
+| `npm run crawl -- --new` | Reads a list only down to the titles an earlier crawl already added, then stops |
+| `npm run crawl -- --from-page 57 --pages 10` | Reads 10 list pages starting at page 57; `--pages` alone starts at the first page |
 | `npm run crawl -- --details` | Fills the `year`, `countries`, `rating` and `description` that movies and series already in the two files lack |
 | `npm test` | Runs the tests |
 
@@ -121,6 +131,13 @@ This keeps a passer-by out; it does not protect the list. The check runs in the 
 `npm run crawl` walks each page of `https://motchillgi.net/danh-sach/phim-chieu-rap/`, or of the list given with `--list`. It reads the title, year, countries, genres, rating, description, poster and `.m3u8` link of each title, and appends a single movie to `data/movies.json` and a series, with the link of every episode, to `data/series.json`, whichever list it was found in. Run `npm run build` afterwards.
 
 Series are crawled only on request, because there are too many to keep them all: `npm run crawl -- --list https://motchillgi.net/danh-sach/phim-bo/ --pages 2` reads the first 2 pages of the series list, and any other list page of the site (a genre, a country) works the same way. That list is long (about 290 pages) and every episode costs one page download; the crawler downloads 6 pages at a time. Both files are saved after each list page, so a stopped crawl keeps what it found, and running it again skips what is already there and goes on from where it stopped.
+
+A crawl never downloads a title that is already in the two files, but by default it still walks every page of the list, and reads again each title it could not add. Two options cut that walk short, and both combine with `--list`:
+
+- `--new` stops where the previous crawl began. A list shows its latest titles first and carries no dates, so the crawl takes 12 titles in a row that are already in the files as the sign that everything after them was crawled before; titles it cannot add (no stream yet, a blacklisted one, a series of a country not crawled) do not count either way. A title that had no stream then and has not come back to the top of the list since is not tried again: a crawl without `--new` does that.
+- `--from-page <number>` starts at that page of the list, and `--pages <count>` reads that many pages, so a long list can be crawled a part at a time: `--from-page 57 --pages 10` reads pages 57 to 66.
+
+To keep the file small, a crawl adds a series only when one of its countries is English-speaking ("Âu Mỹ", Mỹ, Anh, Canada, Úc, Ireland, New Zealand), Hàn Quốc, Chinese-speaking (Trung Quốc, Hồng Kông, Đài Loan) or Nhật Bản, and it is not from before 2000; the list is `SERIES_COUNTRIES_TO_CRAWL` and the year `OLDEST_SERIES_YEAR_TO_CRAWL` in `lib/motchill.js`. A series of any other country, one whose page names no country, or one from 1999 or earlier is not added, and the crawl's last line counts them; a series whose page names no year is added. Movies are added whatever their country and year, and a series already in the file keeps gaining its new episodes whatever its country and year.
 
 - A movie already in the list (same `source` or `url`) is kept as it is, so hand edits survive and a re-run only adds new movies.
 - A series already in `data/series.json` gains the episodes that have come out since, added after the ones it has; nothing else about it changes. Its page is read again only when the list shows a later episode than the file holds.
@@ -139,4 +156,5 @@ Series are crawled only on request, because there are too many to keep them all:
 ## Remote control
 
 - List page: arrow keys move between movies, the menu (the two lists, then the genres and the countries of the list being viewed) and page numbers; OK opens. One filter applies at a time: a genre or a country.
+- Search page: it opens with the search box selected. Down goes from the box to the first result and Up from the first row of results back to the box; Up from the box reaches the menu.
 - Player page: OK pauses or plays, left/right seeks 10 seconds. Up goes to the left column: the tile of the episode playing, or the back-to-list button of a movie. There the arrow keys move between the tiles and the button, OK opens, and right from the last tile of a row, or down from the last row, returns to the video.

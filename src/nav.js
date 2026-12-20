@@ -7,6 +7,8 @@
   var KEY_DOWN = 40;
   var SIDEWAYS_PENALTY = 2;
   var MIN_STEP_PX = 1;
+  // The search box takes its place among the links, so the arrows reach it and leave it.
+  var ARROW_TARGETS = 'a,input';
 
   function centerOf(box) {
     return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -25,7 +27,7 @@
     var isSidewaysKey = key === KEY_LEFT || key === KEY_RIGHT;
     var fromBox = focusedLink.getBoundingClientRect();
     var from = centerOf(fromBox);
-    var links = document.getElementsByTagName('a');
+    var links = document.querySelectorAll(ARROW_TARGETS);
     var nearest = null;
     var nearestDistance = Infinity;
 
@@ -57,7 +59,8 @@
     if (key < KEY_LEFT || key > KEY_DOWN) return;
 
     var focused = document.activeElement;
-    var target = focused && focused.tagName === 'A' ? nearestLinkTowards(key, focused) : firstLinkOnScreen();
+    var isOnArrowTarget = focused && (focused.tagName === 'A' || focused.tagName === 'INPUT');
+    var target = isOnArrowTarget ? nearestLinkTowards(key, focused) : firstLinkOnScreen();
     // With no link in that direction the key keeps its default: scrolling the page.
     if (!target) return;
     target.focus();

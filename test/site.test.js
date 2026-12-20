@@ -7,7 +7,7 @@ const path = require('node:path');
 const { renderSite, visiblePageNumbers } = require('../lib/site');
 
 const CONFIG = { siteTitle: 'Rạp Nhà', pageSize: 24 };
-const SITE_ASSETS = ['style.css', 'nav.js', 'player.js', 'lock.js', 'hls.light.min.js', 'robots.txt'];
+const SITE_ASSETS = ['style.css', 'nav.js', 'player.js', 'search.js', 'lock.js', 'hls.light.min.js', 'robots.txt'];
 const MOVIE_HOST = 'https://example.com/';
 
 function makeMovies(count, genres, titlePrefix = 'Phim') {
@@ -33,6 +33,12 @@ function pageByPath(pages, pagePath) {
 
 function countCards(html) {
   return (html.match(/class="card"/g) || []).length;
+}
+
+/** What the search page hands to search.js. */
+function searchCatalogOf(pages) {
+  const catalogJson = pageByPath(pages, 'search.html').match(/<script id="catalog" type="application\/json">(.*)<\/script>/)[1];
+  return JSON.parse(catalogJson);
 }
 
 test('renderSite splits the full list into pages of pageSize', () => {
@@ -375,7 +381,7 @@ test('a card shows the rating and the year of a movie that has them', () => {
 test('an empty catalog still renders a home page that says there are no movies', () => {
   const pages = renderSite([], [], CONFIG);
 
-  assert.deepEqual(pages.map((page) => page.path), ['index.html']);
+  assert.deepEqual(pages.map((page) => page.path), ['index.html', 'search.html']);
   assert.match(pages[0].html, /Chưa có phim nào/);
 });
 
@@ -585,4 +591,70 @@ test('a fullscreen video drops its focus outline, with the prefixed and the stan
   // One rule for both would be dropped whole by a Chromium that does not know ":fullscreen".
   assert.ok(rules.includes('video:-webkit-full-screen{outline:0}'));
   assert.ok(rules.includes('video:fullscreen{outline:0}'));
+});
+
+test('the main menu of every list page links to the search page, which marks itself and shows no filter', () => {
+  const pages = renderSite(makeMovies(30, ['Hài']), [makeSeries('Bộ A', 2, ['Cổ trang'])], CONFIG);
+  const searchPage = pageByPath(pages, 'search.html');
+
+  assert.match(
+    pageByPath(pages, 'index.html'),
+    /<a href="s\/index\.html">Phim dài tập \(1\)<\/a>\n<a href="search\.html">Tìm kiếm<\/a>\n<\/div>/,
+  );
+  assert.match(pageByPath(pages, 'g/hai/p2.html'), /<a href="\.\.\/\.\.\/search\.html">Tìm kiếm<\/a>/);
+  assert.match(pageByPath(pages, 's/index.html'), /<a href="\.\.\/search\.html">Tìm kiếm<\/a>/);
+  assert.match(searchPage, /<title>Tìm kiếm - Rạp Nhà<\/title>/);
+  assert.match(
+    searchPage,
+    /<a href="index\.html">Phim chiếu rạp \(30\)<\/a>\n<a href="s\/index\.html">Phim dài tập \(1\)<\/a>\n<a class="on" href="search\.html">Tìm kiếm<\/a>\n<\/div>\n<input class="search" id="search" /,
+  );
+  assert.equal(searchPage.includes('Cổ trang'), false);
+  assert.match(searchPage, /<script src="nav\.js"><\/script>\n<script src="search\.js"><\/script>/);
+});
+
+test('the search page carries every movie and series, each opened by the link of its card in its section list', () => {
+  const pages = renderSite(makeMovies(30, ['Hài']), [makeSeries('Bộ A', 2), makeSeries('Bộ B', 3)], CONFIG);
+  const { movies } = searchCatalogOf(pages);
+
+  assert.equal(movies.length, 32);
+  assert.equal(movies[0].href, 'm/phim-001.html#index.html');
+  assert.equal(movies[24].href, 'm/phim-025.html#p2.html');
+  assert.equal(movies[31].href, 'm/bo-b.html#s/index.html');
+  for (const movie of movies) {
+    const listPage = movie.href.split('#')[1];
+    const cardLink = `<a class="card" href="${'../'.repeat(listPage.split('/').length - 1)}${movie.href}">`;
+    assert.ok(pageByPath(pages, listPage).includes(cardLink), `${listPage} has no card opening ${movie.href}`);
+  }
+});
+
+test('the search page carries what a card shows, and as many results to show as a list page has movies', () => {
+  const movies = [
+    { title: 'Đủ cả', url: `${MOVIE_HOST}a.mp4`, ext: 'mp4', genres: ['Hài'], thumbnail: `${MOVIE_HOST}a.jpg`, rating: 8.46, year: 2024, description: 'Dài' },
+    { title: 'Chỉ có tên', url: `${MOVIE_HOST}b.mp4`, ext: 'mp4', genres: [] },
+  ];
+
+  const withPosters = renderSite(movies, [makeSeries('Bộ A', 12)], { ...CONFIG, pageSize: 10 });
+  const withoutPosters = renderSite(movies.slice(1), [], CONFIG);
+
+  assert.deepEqual(searchCatalogOf(withPosters), {
+    showThumbnails: true,
+    maxResults: 10,
+    movies: [
+      { title: 'Đủ cả', href: 'm/du-ca.html#index.html', thumbnail: `${MOVIE_HOST}a.jpg`, rating: 8.46, year: 2024 },
+      { title: 'Chỉ có tên', href: 'm/chi-co-ten.html#index.html' },
+      { title: 'Bộ A', href: 'm/bo-a.html#s/index.html', episodeCount: 12 },
+    ],
+  });
+  assert.match(pageByPath(withPosters, 'search.html'), /<div class="list" id="results"><\/div>/);
+  assert.equal(searchCatalogOf(withoutPosters).showThumbnails, false);
+  assert.match(pageByPath(withoutPosters, 'search.html'), /<div class="list text" id="results"><\/div>/);
+});
+
+test('a title cannot close the script element that carries the movies of the search page', () => {
+  const title = '</script><script>alert(1)</script><!--';
+  const pages = renderSite([{ title, url: `${MOVIE_HOST}a.mp4`, ext: 'mp4', genres: [] }], [], CONFIG);
+
+  assert.equal(pageByPath(pages, 'search.html').includes('</script><script>alert(1)'), false);
+  assert.equal(pageByPath(pages, 'search.html').includes('<!--'), false);
+  assert.equal(searchCatalogOf(pages).movies[0].title, title);
 });

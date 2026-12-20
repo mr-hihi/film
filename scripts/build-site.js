@@ -7,7 +7,7 @@ const { readCatalog, readSeriesCatalog } = require('../lib/catalog');
 const { renderSite } = require('../lib/site');
 
 const SOURCE_DIR = path.join(__dirname, '..', 'src');
-const SITE_ASSETS = ['style.css', 'nav.js', 'player.js', 'lock.js', 'hls.light.min.js', 'robots.txt'];
+const SITE_ASSETS = ['style.css', 'nav.js', 'player.js', 'search.js', 'lock.js', 'hls.light.min.js', 'robots.txt'];
 
 const config = loadConfig();
 
