@@ -111,15 +111,16 @@ This keeps a passer-by out; it does not protect the list. The check runs in the 
 |---|---|
 | `npm run build` | Renders `dist/` from `data/movies.json` and `data/series.json` (`npm run update` is the same command) |
 | `npm run serve` | Runs the server the TV opens |
-| `npm run crawl` | Reads motchill's cinema list and series list; adds new movies to `data/movies.json`, new series to `data/series.json` and new episodes to the series already there |
+| `npm run crawl` | Reads motchill's cinema list and adds the new movies to `data/movies.json` |
+| `npm run crawl -- --list <url>` | Reads another list of motchill, such as its series list; a series it finds goes to `data/series.json`, and one already there gains its new episodes |
 | `npm run crawl -- --details` | Fills the `year`, `countries`, `rating` and `description` that movies and series already in the two files lack |
 | `npm test` | Runs the tests |
 
 ## Getting movies from motchill
 
-`npm run crawl` walks each page of two lists, `https://motchillgi.net/danh-sach/phim-chieu-rap/` and then `https://motchillgi.net/danh-sach/phim-bo/`. It reads the title, year, countries, genres, rating, description, poster and `.m3u8` link of each title, and appends a single movie to `data/movies.json` and a series, with the link of every episode, to `data/series.json`, whichever list it was found in. Run `npm run build` afterwards.
+`npm run crawl` walks each page of `https://motchillgi.net/danh-sach/phim-chieu-rap/`, or of the list given with `--list`. It reads the title, year, countries, genres, rating, description, poster and `.m3u8` link of each title, and appends a single movie to `data/movies.json` and a series, with the link of every episode, to `data/series.json`, whichever list it was found in. Run `npm run build` afterwards.
 
-The series list is long (about 290 pages) and every episode costs one page download. The crawler downloads 6 pages at a time, and a full crawl of it still takes hours; `--pages` limits it. Both files are saved after each list page, so a stopped crawl keeps what it found, and running it again skips what is already there and goes on from where it stopped.
+Series are crawled only on request, because there are too many to keep them all: `npm run crawl -- --list https://motchillgi.net/danh-sach/phim-bo/ --pages 2` reads the first 2 pages of the series list, and any other list page of the site (a genre, a country) works the same way. That list is long (about 290 pages) and every episode costs one page download; the crawler downloads 6 pages at a time. Both files are saved after each list page, so a stopped crawl keeps what it found, and running it again skips what is already there and goes on from where it stopped.
 
 - A movie already in the list (same `source` or `url`) is kept as it is, so hand edits survive and a re-run only adds new movies.
 - A series already in `data/series.json` gains the episodes that have come out since, added after the ones it has; nothing else about it changes. Its page is read again only when the list shows a later episode than the file holds.
@@ -132,7 +133,7 @@ The series list is long (about 290 pages) and every episode costs one page downl
   ```
 
   A title matches in any letter case; a title without a year blocks every movie of that name, and one ending in `(year)` blocks only the movie of that year. A link is the movie's page on motchill (its `source` in `data/movies.json`) or its stream `url`. The blacklist only stops new movies: one already in `data/movies.json` stays until you delete it there. A series is blocked by its title or its page link, not by the link of an episode.
-- `npm run crawl -- --pages 2` reads only the first 2 pages of each list; `npm run crawl -- --list <url>` reads that one list of the same site instead of the two above.
+- `npm run crawl -- --pages 2` reads only the first 2 pages of the list; `npm run crawl -- --list <url>` reads that list of the same site instead of the cinema list.
 - `npm run crawl -- --details` adds no movie: for each movie or series that has a `source` and lacks a `year`, `countries`, `rating` or `description`, it reads the movie page again and fills only the fields that are missing. A title it finds as `Name (year)`, the way earlier crawls wrote it, becomes `Name` now that the year has its own field.
 
 ## Remote control

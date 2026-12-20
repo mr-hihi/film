@@ -18,10 +18,7 @@ const {
   fillMissingDetails,
 } = require('../lib/motchill');
 
-const DEFAULT_LIST_URLS = [
-  'https://motchillgi.net/danh-sach/phim-chieu-rap/',
-  'https://motchillgi.net/danh-sach/phim-bo/',
-];
+const DEFAULT_LIST_URL = 'https://motchillgi.net/danh-sach/phim-chieu-rap/';
 const USER_AGENT = 'Mozilla/5.0 (compatible; film-catalog-crawler)';
 const REQUEST_TIMEOUT_MS = 20000;
 const CONCURRENT_DOWNLOADS = 6;
@@ -269,7 +266,7 @@ async function main() {
     return;
   }
 
-  const chosenListUrl = readOption(process.argv, '--list');
+  const listUrl = readOption(process.argv, '--list') || DEFAULT_LIST_URL;
   const pageLimit = Number(readOption(process.argv, '--pages')) || Infinity;
   const catalogs = {
     movies: readCatalogAsWritten(config.catalogFile, readCatalog),
@@ -277,9 +274,7 @@ async function main() {
   };
   const blacklist = readBlacklist(config.blacklistFile);
 
-  for (const listUrl of chosenListUrl ? [chosenListUrl] : DEFAULT_LIST_URLS) {
-    await crawlList(listUrl, pageLimit, catalogs, blacklist, config);
-  }
+  await crawlList(listUrl, pageLimit, catalogs, blacklist, config);
   console.log(`The catalog now holds ${catalogs.movies.length} movies and ${catalogs.series.length} series.`);
 }
 
