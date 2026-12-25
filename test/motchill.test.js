@@ -7,11 +7,12 @@ const {
   readMovieList,
   readMovieDetails,
   readWatchPage,
+  isSameMoviePage,
   addCrawledMovies,
-  isSeriesToCrawl,
-  hasEveryReleasedEpisode,
-  findNewEpisodes,
-  addNewEpisodes,
+  hasEveryListedVersion,
+  nameFirstVersion,
+  findMissingVersions,
+  addCrawledVersions,
   lacksDetails,
   fillMissingDetails,
 } = require('../lib/motchill');
@@ -72,15 +73,22 @@ ${movieSchemaBlock({
   <dd><a href="https://phim.example/dien-vien/x/">X</a></dd>
 </dl>`;
 
-function watchPage(episodeNumbers) {
-  const episodes = episodeNumbers.flatMap((number) => [
-    `<a class="" href="https://phim.example/xem-phim/phim-a/tap-${number}-sv-0/">\n  ${number}\n</a>`,
-    `<a class="" href="https://phim.example/xem-phim/phim-a/tap-${number}-sv-1/">${number}</a>`,
-  ]);
+/** A watch page with one block of episode links per server; names tells what an episode is called when that is not its number. */
+function watchPage(blocks) {
+  const blockHtml = blocks.map(([heading, episodeNumbers, names = {}], server) => `
+<div class="control-box clear">
+  <div class="server-episode-block">
+    <i class="fa fa-film"></i> ${heading}:
+  </div>
+  <div class="list-episode">
+    ${episodeNumbers.map((number) => `<a class="" href="https://phim.example/xem-phim/phim-a/tap-${number}-sv-${server}/">\n ${names[number] || number}\n</a>`).join('\n')}
+  </div>
+</div>`);
   return `
 <a data-id="full" data-link="https://player.example/player/?url=https://cdn.example/a/index.m3u8" data-type="embed" data-source="embed" class="streaming-server btn">VIP #3</a>
 <a data-id="full" data-link="http://cdn.example/a/index.m3u8?x=1&amp;y=2" data-type="m3u8" data-source="main" class="streaming-server btn">VIP #1</a>
-${episodes.join('\n')}`;
+${blockHtml.join('\n')}
+<div class="details"><a href="https://phim.example/phim/phim-a/">Phim A</a></div>`;
 }
 
 test('listPageUrl adds the page number after the first page', () => {
@@ -96,9 +104,10 @@ test('readMovieList returns only the movies of the main list, with absolute post
       pageUrl: 'https://phim.example/phim/phim-a/',
       poster: 'https://phim.example/wp-content/uploads/phim-a-thumb.webp',
       latestEpisodeNumber: 6,
+      languages: ['Vietsub'],
     },
-    { pageUrl: 'https://phim.example/phim/phim-b/', poster: '', latestEpisodeNumber: undefined },
-    { pageUrl: 'https://phim.example/phim/phim-c/', poster: '', latestEpisodeNumber: 24 },
+    { pageUrl: 'https://phim.example/phim/phim-b/', poster: '', latestEpisodeNumber: undefined, languages: ['Vietsub'] },
+    { pageUrl: 'https://phim.example/phim/phim-c/', poster: '', latestEpisodeNumber: 24, languages: ['Vietsub', 'Thuyết Minh'] },
   ]);
   assert.equal(list.lastPageNumber, 27);
 });
@@ -141,22 +150,76 @@ test('readMovieDetails leaves out what a movie page does not have', () => {
   });
 });
 
-function listedEpisode(number) {
-  return { name: number, watchPageUrl: `https://phim.example/xem-phim/phim-a/tap-${number}-sv-0/` };
+function listedEpisode(number, server = 0) {
+  return { name: number, watchPageUrl: `https://phim.example/xem-phim/phim-a/tap-${number}-sv-${server}/` };
 }
 
 test('readWatchPage picks the direct HLS link over the embedded player and tells a series from a movie', () => {
-  assert.deepEqual(readWatchPage(watchPage(['full'])), {
+  assert.deepEqual(readWatchPage(watchPage([['Vietsub', ['full']]])), {
     streamUrl: 'https://cdn.example/a/index.m3u8?x=1&y=2',
     isSeries: false,
-    episodes: [listedEpisode('full')],
+    versions: [{ language: 'Vietsub', episodes: [listedEpisode('full')] }],
   });
-  assert.equal(readWatchPage(watchPage(['01', '02', '03'])).isSeries, true);
-  assert.equal(readWatchPage(watchPage(['full', 'thuyet-minh'])).isSeries, false);
+  assert.equal(readWatchPage(watchPage([['Vietsub', ['01', '02', '03']]])).isSeries, true);
+  assert.equal(readWatchPage(watchPage([['Vietsub', ['01']], ['Thuyết Minh', ['01', '02']]])).isSeries, true);
 });
 
-test('readWatchPage lists the episodes of the first server once each, in page order', () => {
-  assert.deepEqual(readWatchPage(watchPage(['01', '02', '03'])).episodes, ['01', '02', '03'].map(listedEpisode));
+test('readWatchPage lists the episodes of each language, whatever the number of its server', () => {
+  const html = watchPage([['Vietsub', ['01', '02']], ['Lồng Tiếng', ['01']]]);
+
+  assert.deepEqual(readWatchPage(html).versions, [
+    { language: 'Vietsub', episodes: [listedEpisode('01'), listedEpisode('02')] },
+    { language: 'Lồng Tiếng', episodes: [listedEpisode('01', 1)] },
+  ]);
+  assert.deepEqual(readWatchPage(html.replaceAll('-sv-1/', '-sv-2/').replaceAll('-sv-0/', '-sv-1/')).versions, [
+    { language: 'Vietsub', episodes: [listedEpisode('01', 1), listedEpisode('02', 1)] },
+    { language: 'Lồng Tiếng', episodes: [listedEpisode('01', 2)] },
+  ]);
+});
+
+test('readWatchPage makes one version of the blocks in one language, an episode both have taken from the first', () => {
+  const html = watchPage([['Vietsub', ['01', '02']], ['Thuyết Minh VIEON', ['01']], ['Thuyết Minh TV360', ['01', '02']]]);
+
+  assert.deepEqual(readWatchPage(html).versions[1], {
+    language: 'Thuyết Minh',
+    episodes: [listedEpisode('01', 1), listedEpisode('02', 2)],
+  });
+  assert.equal(readWatchPage(html).versions.length, 2);
+});
+
+test('readWatchPage reads a movie whose one block names each dub as an episode', () => {
+  const html = watchPage([['Vietsub + Thuyết Minh', ['full', 'thuyet-minh'], { full: 'Full', 'thuyet-minh': 'Thuyết Minh' }]]);
+
+  assert.deepEqual(readWatchPage(html).versions, [
+    { language: 'Vietsub', episodes: [{ ...listedEpisode('full'), name: 'Full' }] },
+    { language: 'Thuyết Minh', episodes: [{ ...listedEpisode('thuyet-minh'), name: 'Thuyết Minh' }] },
+  ]);
+  assert.equal(readWatchPage(html).isSeries, false);
+});
+
+test('readWatchPage puts the "Full" source of a movie before its other one', () => {
+  const watched = readWatchPage(watchPage([['Vietsub', ['01', 'full']], ['Lồng Tiếng', ['full']]]));
+
+  assert.equal(watched.isSeries, false);
+  assert.deepEqual(
+    watched.versions.map((version) => version.episodes),
+    [[listedEpisode('full'), listedEpisode('01')], [listedEpisode('full', 1)]],
+  );
+});
+
+test('readWatchPage takes a page of numbered episodes for a series even when it lists a "Full" one too', () => {
+  const watched = readWatchPage(watchPage([['Vietsub', ['01', '02', 'full']]]));
+
+  assert.equal(watched.isSeries, true);
+  assert.deepEqual(watched.versions[0].episodes, ['01', '02', 'full'].map((number) => listedEpisode(number)));
+});
+
+test('readWatchPage counts a block in no known language only when the page has no other', () => {
+  assert.deepEqual(readWatchPage(watchPage([['Raw', ['full']]])).versions, [{ language: undefined, episodes: [listedEpisode('full')] }]);
+  assert.deepEqual(
+    readWatchPage(watchPage([['Raw', ['full']], ['Vietsub', ['full']]])).versions,
+    [{ language: 'Vietsub', episodes: [listedEpisode('full', 1)] }],
+  );
 });
 
 test('readWatchPage skips a server with an empty link and one that serves motchill pages only', () => {
@@ -213,61 +276,96 @@ test('addCrawledMovies appends new series, which have no url of their own', () =
   assert.deepEqual(addCrawledMovies(catalog, crawledSeries), [...catalog, crawledSeries[1], crawledSeries[2]]);
 });
 
-test('isSeriesToCrawl takes the English-speaking, Korean, Chinese-speaking and Japanese series only', () => {
-  for (const country of ['Âu Mỹ', 'Mỹ', 'Anh', 'Canada', 'Úc', 'Hàn Quốc', 'Trung Quốc', 'Hồng Kông', 'Đài Loan', 'Nhật Bản']) {
-    assert.equal(isSeriesToCrawl({ countries: [country], year: 2024 }), true, country);
-  }
-  for (const country of ['Thái Lan', 'Việt Nam', 'Pháp', 'Ấn Độ', 'Quốc Gia Khác']) {
-    assert.equal(isSeriesToCrawl({ countries: [country], year: 2024 }), false, country);
-  }
+test('addCrawledMovies knows a title by its page after the site has moved to another domain', () => {
+  const catalog = [{ title: 'Bộ A', source: 'https://phim.example/phim/bo-a/', episodes: [{ name: '1', url: 'u1' }] }];
+  const fromNewDomain = [{ title: 'Bộ A', source: 'https://phim-moi.example/phim/bo-a/', episodes: [{ name: '1', url: 'u1' }] }];
+
+  assert.deepEqual(addCrawledMovies(catalog, fromNewDomain), catalog);
+  assert.equal(isSameMoviePage(catalog[0].source, fromNewDomain[0].source), true);
+  assert.equal(isSameMoviePage(catalog[0].source, 'https://phim.example/phim/bo-a-2/'), false);
+  assert.equal(isSameMoviePage(undefined, undefined), false);
 });
 
-test('isSeriesToCrawl needs one such country among those of a series, in any letter case', () => {
-  assert.equal(isSeriesToCrawl({ countries: ['Pháp', 'Mỹ'] }), true);
-  assert.equal(isSeriesToCrawl({ countries: ['hàn quốc'] }), true);
-  assert.equal(isSeriesToCrawl({ countries: ['Pháp', 'Thái Lan'] }), false);
-  assert.equal(isSeriesToCrawl({ countries: [] }), false);
-  assert.equal(isSeriesToCrawl({ countries: undefined }), false);
+const SERIES_A = {
+  title: 'Bộ A',
+  language: 'Vietsub',
+  episodes: [{ name: '01', url: 'v1' }, { name: '02', url: 'v2' }],
+  otherVersions: [{ language: 'Thuyết Minh', episodes: [{ name: '01', url: 't1' }] }],
+};
+const MOVIE_A = { title: 'Phim A', language: 'Vietsub', url: 'v', otherVersions: [{ language: 'Lồng Tiếng', url: 'l' }] };
+
+test('hasEveryListedVersion compares the languages and episodes held with those the list label names', () => {
+  const holdsAll = (title, latestEpisodeNumber, languages) => hasEveryListedVersion(title, { latestEpisodeNumber, languages });
+
+  assert.equal(holdsAll(SERIES_A, 2, ['Vietsub']), true);
+  assert.equal(holdsAll(SERIES_A, 3, ['Vietsub']), false);
+  assert.equal(holdsAll(SERIES_A, undefined, ['Vietsub']), false);
+  assert.equal(holdsAll(SERIES_A, 2, ['Vietsub', 'Thuyết Minh']), false);
+  assert.equal(holdsAll(SERIES_A, 1, ['Vietsub', 'Thuyết Minh']), true);
+  assert.equal(holdsAll(SERIES_A, 2, []), true);
+
+  assert.equal(holdsAll(MOVIE_A, undefined, ['Vietsub', 'Lồng Tiếng']), true);
+  assert.equal(holdsAll(MOVIE_A, undefined, ['Vietsub', 'Thuyết Minh']), false);
+  assert.equal(holdsAll({ title: 'Chưa rõ', url: 'u' }, undefined, ['Vietsub']), false);
 });
 
-test('isSeriesToCrawl leaves out a series from before 2000 and takes one whose year is unknown', () => {
-  assert.equal(isSeriesToCrawl({ countries: ['Mỹ'], year: 1999 }), false);
-  assert.equal(isSeriesToCrawl({ countries: ['Mỹ'], year: 2000 }), true);
-  assert.equal(isSeriesToCrawl({ countries: ['Mỹ'], year: undefined }), true);
-  assert.equal(isSeriesToCrawl({ countries: ['Thái Lan'], year: undefined }), false);
+test('nameFirstVersion gives a title without a language that of the first listed version', () => {
+  const listedVersions = [{ language: 'Lồng Tiếng', episodes: [] }, { language: 'Vietsub', episodes: [] }];
+  const unnamed = { title: 'Phim A', url: 'u' };
+
+  assert.deepEqual(Object.entries(nameFirstVersion(unnamed, listedVersions)), [['title', 'Phim A'], ['language', 'Lồng Tiếng'], ['url', 'u']]);
+  assert.equal(nameFirstVersion(MOVIE_A, listedVersions), MOVIE_A);
+  assert.equal(nameFirstVersion(unnamed, []), unnamed);
+  assert.equal(nameFirstVersion(unnamed, [{ language: undefined, episodes: [] }]), unnamed);
 });
 
-test('hasEveryReleasedEpisode compares the episodes held with the number the list page shows', () => {
-  const series = { title: 'Bộ A', episodes: [{ name: '01', url: 'u1' }, { name: '02', url: 'u2' }] };
+test('findMissingVersions returns the languages a title lacks and the episodes each held one lacks', () => {
+  const listed = (language, server, numbers) => ({ language, episodes: numbers.map((number) => listedEpisode(number, server)) });
 
-  assert.equal(hasEveryReleasedEpisode(series, 2), true);
-  assert.equal(hasEveryReleasedEpisode(series, 3), false);
-  assert.equal(hasEveryReleasedEpisode(series, undefined), false);
+  assert.deepEqual(
+    findMissingVersions(SERIES_A, [
+      listed('Vietsub', 0, ['01', '02']), listed('Thuyết Minh', 1, ['01', '02']), listed('Lồng Tiếng', 2, ['01']),
+    ]),
+    [listed('Thuyết Minh', 1, ['02']), listed('Lồng Tiếng', 2, ['01'])],
+  );
+  assert.deepEqual(
+    findMissingVersions(MOVIE_A, [listed('Vietsub', 0, ['full']), listed('Thuyết Minh', 1, ['full'])]),
+    [listed('Thuyết Minh', 1, ['full'])],
+  );
 });
 
-test('findNewEpisodes returns the listed episodes whose name the series does not hold', () => {
-  const series = { title: 'Bộ A', episodes: [{ name: '01', url: 'u1' }, { name: '03', url: 'u3' }] };
+test('addCrawledVersions adds the new episodes and languages after what a series has, which stays as it is', () => {
+  const grown = addCrawledVersions(SERIES_A, [
+    { language: 'Vietsub', episodes: [{ name: '01', url: 'v1-mới' }, { name: 'Tên khác', url: 'v2' }, { name: '03', url: 'v3' }] },
+    { language: 'Thuyết Minh', episodes: [{ name: '02', url: 't2' }] },
+    { language: 'Lồng Tiếng', episodes: [{ name: '01', url: 'l1' }] },
+  ]);
 
-  assert.deepEqual(findNewEpisodes(series, ['01', '02', '03', '04'].map(listedEpisode)), [listedEpisode('02'), listedEpisode('04')]);
+  assert.deepEqual(grown, {
+    ...SERIES_A,
+    episodes: [...SERIES_A.episodes, { name: '03', url: 'v3' }],
+    otherVersions: [
+      { language: 'Thuyết Minh', episodes: [{ name: '01', url: 't1' }, { name: '02', url: 't2' }] },
+      { language: 'Lồng Tiếng', episodes: [{ name: '01', url: 'l1' }] },
+    ],
+  });
 });
 
-test('addNewEpisodes adds the episodes a series lacks after the ones it has and keeps those as they are', () => {
-  const series = { title: 'Bộ A', source: 's', episodes: [{ name: '1', url: 'sửa tay' }, { name: '2', url: 'u2' }] };
-  const crawledEpisodes = [
-    { name: '1', url: 'u1-mới' },
-    { name: 'Tên khác', url: 'u2' },
-    { name: '3', url: 'u3', subtitle: 'p3' },
-  ];
+test('addCrawledVersions gives a movie its new languages and returns the same title when there is nothing new', () => {
+  const voiced = { language: 'Thuyết Minh', url: 't' };
 
-  assert.deepEqual(addNewEpisodes(series, crawledEpisodes), { ...series, episodes: [...series.episodes, crawledEpisodes[2]] });
-  assert.equal(addNewEpisodes(series, crawledEpisodes.slice(0, 2)), series);
+  assert.deepEqual(addCrawledVersions(MOVIE_A, [voiced]).otherVersions, [...MOVIE_A.otherVersions, voiced]);
+  assert.equal(addCrawledVersions(MOVIE_A, [{ language: 'Vietsub', url: 'v-mới' }, { language: 'Lồng Tiếng', url: 'l-mới' }]), MOVIE_A);
+  assert.equal(addCrawledVersions(SERIES_A, [{ language: 'Thuyết Minh', episodes: [{ name: '01', url: 't1' }] }]), SERIES_A);
+  assert.equal(addCrawledVersions(SERIES_A, []), SERIES_A);
 });
 
-test('lacksDetails is true while a movie misses its year, rating or description', () => {
-  const complete = { title: 'A', year: 2024, countries: ['Mỹ'], rating: 0, description: 'Nội dung' };
+test('lacksDetails is true while a movie misses its language, year, rating or description', () => {
+  const complete = { title: 'A', language: 'Vietsub', year: 2024, countries: ['Mỹ'], rating: 0, description: 'Nội dung' };
 
   assert.equal(lacksDetails(complete), false);
   assert.equal(lacksDetails({ ...complete, rating: undefined }), true);
+  assert.equal(lacksDetails({ ...complete, language: undefined }), true);
   assert.equal(lacksDetails({ title: 'A' }), true);
 });
 

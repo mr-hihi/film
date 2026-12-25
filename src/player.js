@@ -3,6 +3,7 @@
 (function () {
   var KEY_ENTER = 13;
   var KEY_PAUSE = 19;
+  var KEY_SPACE = 32;
   var KEY_LEFT = 37;
   var KEY_UP = 38;
   var KEY_RIGHT = 39;
@@ -13,7 +14,7 @@
   var KEY_FAST_FORWARD = 417;
   var SEEK_SECONDS = 10;
   var HLS_MIME_TYPE = 'application/vnd.apple.mpegurl';
-  var LIST_PAGE_AFTER_HASH = /^#((s\/)?([gc]\/[a-z0-9-]+\/)?(index|p\d+)\.html)$/;
+  var LIST_PAGE_AFTER_HASH = /^#((s\/)?([gcl]\/[a-z0-9-]+\/)?(index|p\d+)\.html)$/;
 
   var video = document.getElementById('v');
   var backLink = document.getElementById('back');
@@ -46,6 +47,25 @@
     hls.loadSource(playlistUrl);
     hls.attachMedia(video);
     hls.on(window.Hls.Events.MANIFEST_PARSED, play);
+  }
+
+  function togglePlayback() {
+    if (video.paused) play();
+    else video.pause();
+  }
+
+  function isVideoFullscreen() {
+    return (document.fullscreenElement || document.webkitFullscreenElement) === video;
+  }
+
+  // Chromium never hides the controls of a focused video. The keys work without the focus: they are heard on the document.
+  function dropFocusInFullscreen() {
+    if (isVideoFullscreen()) video.blur();
+  }
+
+  function focusVideoUnlessFullscreen() {
+    video.focus();
+    dropFocusInFullscreen();
   }
 
   function seekBy(seconds) {
@@ -94,9 +114,10 @@
     // On a link, Enter opens it and nav.js moves the arrows between the links of the info column.
     else if (isLinkFocused()) return;
     else if (key === KEY_UP) (playingEpisodeLink || backLink).focus();
-    else if (key === KEY_DOWN) video.focus();
-    else if (key === KEY_ENTER && video.paused) play();
-    else if (key === KEY_ENTER) video.pause();
+    else if (key === KEY_DOWN) focusVideoUnlessFullscreen();
+    else if (key === KEY_ENTER) togglePlayback();
+    // A focused video, or a focused button of its controls, handles Space itself.
+    else if (key === KEY_SPACE && document.activeElement !== video) togglePlayback();
     else if (key === KEY_LEFT) seekBy(-SEEK_SECONDS);
     else if (key === KEY_RIGHT) seekBy(SEEK_SECONDS);
     else return;
@@ -110,9 +131,14 @@
   document.addEventListener('keydown', function (event) {
     var key = event.keyCode;
     if (event.defaultPrevented || !isLinkFocused() || (key !== KEY_RIGHT && key !== KEY_DOWN)) return;
-    video.focus();
+    focusVideoUnlessFullscreen();
     event.preventDefault();
   });
+
+  document.addEventListener('fullscreenchange', focusVideoUnlessFullscreen);
+  document.addEventListener('webkitfullscreenchange', focusVideoUnlessFullscreen);
+  // A click on the picture gives the video the focus.
+  video.addEventListener('click', dropFocusInFullscreen);
 
   if (listPage) {
     // The movie id after "#" lets the list page put the focus back on this movie's card.

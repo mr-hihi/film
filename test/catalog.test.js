@@ -63,6 +63,24 @@ test('readCatalog keeps the countries of a movie that has them', () => {
   assert.equal('countries' in emptyList, false);
 });
 
+test('readCatalog keeps the language of a movie and its versions in other languages, spelled as the menu shows them', () => {
+  const inTwoLanguages = {
+    ...VALID_MOVIE,
+    language: ' vietsub ',
+    otherVersions: [{ language: 'thuyết minh', url: ' https://example.com/a-tm.mp4 ', subtitle: ' https://example.com/a.vtt ', note: 'x' }],
+  };
+
+  const [movie, plainMovie, emptyList] = readCatalog(writeCatalogFile([inTwoLanguages, VALID_MOVIE, { ...VALID_MOVIE, otherVersions: [] }]));
+
+  assert.deepEqual(movie, {
+    ...VALID_MOVIE,
+    language: 'Vietsub',
+    otherVersions: [{ language: 'Thuyết Minh', url: 'https://example.com/a-tm.mp4', subtitle: 'https://example.com/a.vtt' }],
+  });
+  assert.deepEqual(plainMovie, VALID_MOVIE);
+  assert.deepEqual(emptyList, VALID_MOVIE);
+});
+
 test('readCatalog treats a movie without genres as having none', () => {
   const [movie] = readCatalog(writeCatalogFile([{ title: 'Phim A', url: 'https://example.com/a.mp4', ext: 'mp4' }]));
 
@@ -91,6 +109,13 @@ test('readCatalog names the movie and the problem when a movie does not fit the 
     [{ ...VALID_MOVIE, year: 2024.5 }, /needs "year" as a whole number/],
     [{ ...VALID_MOVIE, rating: '9' }, /Movie #2 \("Phim A"\) in .* needs "rating" as a number from 0 to 10/],
     [{ ...VALID_MOVIE, rating: 11 }, /needs "rating" as a number from 0 to 10/],
+    [{ ...VALID_MOVIE, language: 'Tiếng Pháp' }, /Movie #2 \("Phim A"\) in .* has an unknown "language" \(use one of: Vietsub, Thuyết Minh, /],
+    [{ ...VALID_MOVIE, otherVersions: [{ language: 'Vietsub', url: 'u' }] }, /has "otherVersions", so it needs a "language" of its own/],
+    [{ ...VALID_MOVIE, language: 'Vietsub', otherVersions: 'Thuyết Minh' }, /needs "otherVersions" as an array/],
+    [{ ...VALID_MOVIE, language: 'Vietsub', otherVersions: ['u'] }, /has version #1 in "otherVersions", which must be an object/],
+    [{ ...VALID_MOVIE, language: 'Vietsub', otherVersions: [{ url: 'u' }] }, /has version #1 in "otherVersions", which needs a "language"/],
+    [{ ...VALID_MOVIE, language: 'Vietsub', otherVersions: [{ language: 'VIETSUB', url: 'u' }] }, /which is a second one in "Vietsub"/],
+    [{ ...VALID_MOVIE, language: 'Vietsub', otherVersions: [{ language: 'Lồng Tiếng' }] }, /has version #1 in "otherVersions", which needs a "url"/],
     ['just a link', /Movie #2 in .* must be an object/],
   ];
   for (const [badMovie, expectedError] of cases) {
@@ -145,6 +170,18 @@ test('readSeriesCatalog returns the series in file order with their episodes and
   }]);
 });
 
+test('readSeriesCatalog numbers the episodes of a version in another language by their position too', () => {
+  const inTwoLanguages = {
+    ...VALID_SERIES,
+    language: 'Vietsub',
+    otherVersions: [{ language: 'Lồng tiếng', episodes: [{ url: ' https://example.com/a/lt-1.m3u8 ' }] }],
+  };
+
+  const [series] = readSeriesCatalog(writeCatalogFile([inTwoLanguages]));
+
+  assert.deepEqual(series.otherVersions, [{ language: 'Lồng Tiếng', episodes: [{ name: '1', url: 'https://example.com/a/lt-1.m3u8' }] }]);
+});
+
 test('readSeriesCatalog returns no series when the file does not exist', () => {
   assert.deepEqual(readSeriesCatalog(path.join(os.tmpdir(), 'film-no-such-series.json')), []);
 });
@@ -161,6 +198,10 @@ test('readSeriesCatalog names the series and the problem when a series does not 
     [{ ...VALID_SERIES, episodes: [firstEpisode, { name: '2' }] }, /Series #2 \("Bộ A"\) in .* has episode #2, which needs a "url"/],
     [{ ...VALID_SERIES, episodes: [{ ...firstEpisode, name: 1 }] }, /has episode #1, which needs "name" as text/],
     [{ ...VALID_SERIES, episodes: [{ ...firstEpisode, subtitle: '' }] }, /has episode #1, which has an empty "subtitle"/],
+    [
+      { ...VALID_SERIES, language: 'Vietsub', otherVersions: [{ language: 'Thuyết Minh', episodes: [{ name: '1' }] }] },
+      /has version #1 in "otherVersions", which has episode #1, which needs a "url"/,
+    ],
     ['just a link', /Series #2 in .* must be an object/],
   ];
   for (const [badSeries, expectedError] of cases) {

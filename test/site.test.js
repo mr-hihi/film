@@ -96,7 +96,10 @@ test('every link and asset in every page points at a generated page or a site as
     ...makeMovies(5, [], 'Khác'),
     { title: 'Phim HLS', url: `${MOVIE_HOST}hls/index.m3u8`, ext: 'm3u8', genres: ['Hài'] },
   ];
-  const series = [makeSeries('Bộ ngắn', 3, ['Hài']), makeSeries('Bộ dài', 230, ['Cổ trang'])];
+  const series = [
+    makeSeries('Bộ ngắn', 3, ['Hài']),
+    { ...makeSeries('Bộ dài', 230, ['Cổ trang']), language: 'Vietsub', otherVersions: [{ language: 'Thuyết Minh', episodes: makeSeries('TM', 120).episodes }] },
+  ];
   const pages = renderSite(movies, series, CONFIG);
   const knownPaths = new Set([...pages.map((page) => page.path), ...SITE_ASSETS]);
 
@@ -657,4 +660,106 @@ test('a title cannot close the script element that carries the movies of the sea
   assert.equal(pageByPath(pages, 'search.html').includes('</script><script>alert(1)'), false);
   assert.equal(pageByPath(pages, 'search.html').includes('<!--'), false);
   assert.equal(searchCatalogOf(pages).movies[0].title, title);
+});
+
+const IN_THREE_LANGUAGES = {
+  title: 'Phim A',
+  url: `${MOVIE_HOST}a-sub.mp4`,
+  subtitle: `${MOVIE_HOST}a.vtt`,
+  ext: 'mp4',
+  genres: ['Hài'],
+  language: 'Vietsub',
+  otherVersions: [{ language: 'Lồng Tiếng', url: `${MOVIE_HOST}a-lt.mp4` }, { language: 'Thuyết Minh', url: `${MOVIE_HOST}a-tm.mp4` }],
+};
+
+test('each section gets a Vietsub list and a Thuyết Minh list, which takes Lồng Tiếng too, as its first filter row', () => {
+  const movies = [
+    IN_THREE_LANGUAGES,
+    { title: 'Phim B', url: `${MOVIE_HOST}b.mp4`, ext: 'mp4', genres: [], language: 'Lồng Tiếng' },
+    { title: 'Phim C', url: `${MOVIE_HOST}c.mp4`, ext: 'mp4', genres: [], language: 'Vietsub' },
+    { title: 'Phim D', url: `${MOVIE_HOST}d.mp4`, ext: 'mp4', genres: [], language: 'Engsub' },
+    { title: 'Phim E', url: `${MOVIE_HOST}e.mp4`, ext: 'mp4', genres: [] },
+  ];
+  const series = [{ ...makeSeries('Bộ A', 2), language: 'Thuyết Minh' }];
+
+  const pages = renderSite(movies, series, CONFIG);
+  const voiced = pageByPath(pages, 'l/thuyet-minh/index.html');
+
+  assert.match(
+    pageByPath(pages, 'index.html'),
+    /Tìm kiếm<\/a>\n<\/div>\n<div class="genres">\n<a href="l\/vietsub\/index\.html">Vietsub \(2\)<\/a>\n<a href="l\/thuyet-minh\/index\.html">Thuyết Minh \(2\)<\/a>\n<\/div>\n<div class="genres">\n<a href="g\/hai\//,
+  );
+  assert.equal(countCards(voiced), 2);
+  assert.match(voiced, /<title>Thuyết Minh - Rạp Nhà<\/title>/);
+  assert.match(voiced, /<a class="on" href="\.\.\/\.\.\/l\/thuyet-minh\/index\.html">/);
+  assert.equal(countCards(pageByPath(pages, 'index.html')), 5);
+  assert.match(pageByPath(pages, 's/index.html'), /<div class="genres">\n<a href="\.\.\/s\/l\/thuyet-minh\/index\.html">Thuyết Minh \(1\)<\/a>\n<\/div>/);
+  assert.deepEqual(
+    pages.map((page) => page.path).filter((pagePath) => /^(s\/)?l\//.test(pagePath)),
+    ['l/vietsub/index.html', 'l/thuyet-minh/index.html', 's/l/thuyet-minh/index.html'],
+  );
+});
+
+test('a card opens the version of the list it is on: the voiced one from Thuyết Minh, the first one elsewhere', () => {
+  const pages = renderSite([IN_THREE_LANGUAGES], [], CONFIG);
+
+  assert.match(pageByPath(pages, 'index.html'), /<a class="card" href="m\/phim-a\.html#index\.html">/);
+  assert.match(pageByPath(pages, 'g/hai/index.html'), /<a class="card" href="\.\.\/\.\.\/m\/phim-a\.html#/);
+  assert.match(pageByPath(pages, 'l/vietsub/index.html'), /<a class="card" href="\.\.\/\.\.\/m\/phim-a\.html#l\/vietsub\/index\.html">/);
+  assert.match(
+    pageByPath(pages, 'l/thuyet-minh/index.html'),
+    /<a class="card" href="\.\.\/\.\.\/m\/phim-a\/thuyet-minh\.html#l\/thuyet-minh\/index\.html">/,
+  );
+});
+
+test('each version of a movie has a player page of its own, linked to the others', () => {
+  const pages = renderSite([IN_THREE_LANGUAGES], [], CONFIG);
+  const subtitled = pageByPath(pages, 'm/phim-a.html');
+  const voiced = pageByPath(pages, 'm/phim-a/thuyet-minh.html');
+
+  assert.match(subtitled, /<video id="v" src="https:\/\/example\.com\/a-sub\.mp4" data-player="native" data-subtitle="/);
+  assert.match(
+    voiced,
+    /<h1>Phim A<\/h1>\n<div class="genres">\n<a href="\.\.\/\.\.\/m\/phim-a\.html">Vietsub<\/a>\n<a href="\.\.\/\.\.\/m\/phim-a\/long-tieng\.html">Lồng Tiếng<\/a>\n<a class="on" href="\.\.\/\.\.\/m\/phim-a\/thuyet-minh\.html">Thuyết Minh<\/a>\n<\/div>\n<p class="facts">Ngôn ngữ: Thuyết Minh<br>/,
+  );
+  assert.match(voiced, /<video id="v" src="https:\/\/example\.com\/a-tm\.mp4" data-player="native" controls/);
+  assert.match(voiced, /<a id="back" href="\.\.\/\.\.\/index\.html" data-root="\.\.\/\.\.\/" data-movie="phim-a">/);
+});
+
+test('a movie in one language names it and has no links to other versions', () => {
+  const html = pageByPath(renderSite([{ ...IN_THREE_LANGUAGES, otherVersions: undefined }], [], CONFIG), 'm/phim-a.html');
+
+  assert.match(html, /<h1>Phim A<\/h1>\n<p class="facts">Ngôn ngữ: Vietsub<br>Thể loại: Hài<\/p>/);
+});
+
+test('a version of a series has its own episodes, and changing the version stays at the episode playing', () => {
+  const series = [{
+    ...makeSeries('Bộ A', 3),
+    language: 'Vietsub',
+    otherVersions: [{ language: 'Thuyết Minh', episodes: [{ name: '2', url: `${MOVIE_HOST}tm2` }, { name: '1', url: `${MOVIE_HOST}tm1` }] }],
+  }];
+
+  const pages = renderSite([], series, CONFIG);
+  const versionLinkOf = (pagePath, language) => pageByPath(pages, pagePath).match(new RegExp(`href="([^"]+)">${language}</a>`))[1];
+  const voicedFirst = pageByPath(pages, 'm/bo-a/thuyet-minh.html');
+
+  assert.match(voicedFirst, /src="https:\/\/example\.com\/tm2" data-player="hls" data-next="\.\.\/\.\.\/m\/bo-a\/thuyet-minh\/2\.html"/);
+  assert.equal(pageByPath(pages, 'm/bo-a/thuyet-minh/2.html').includes('data-next'), false);
+  assert.equal(versionLinkOf('m/bo-a.html', 'Thuyết Minh'), '../m/bo-a/thuyet-minh/2.html');
+  assert.equal(versionLinkOf('m/bo-a/2.html', 'Thuyết Minh'), '../../m/bo-a/thuyet-minh.html');
+  assert.equal(versionLinkOf('m/bo-a/3.html', 'Thuyết Minh'), '../../m/bo-a/thuyet-minh.html');
+  assert.equal(versionLinkOf('m/bo-a/thuyet-minh/2.html', 'Vietsub'), '../../../m/bo-a.html');
+  assert.match(pageByPath(pages, 's/l/thuyet-minh/index.html'), /<small>2 tập<\/small>/);
+  assert.match(pageByPath(pages, 's/l/vietsub/index.html'), /<small>3 tập<\/small>/);
+});
+
+test('player.js accepts every list page a card can carry after "#"', () => {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'src', 'player.js'), 'utf8');
+  const listPageAfterHash = new RegExp(script.match(/LIST_PAGE_AFTER_HASH = \/(.*)\/;/)[1]);
+  const movies = [...makeMovies(30, ['Hài']), { ...IN_THREE_LANGUAGES, countries: ['Việt Nam'] }];
+  const pages = renderSite(movies, [{ ...makeSeries('Bộ A', 2), language: 'Vietsub' }], CONFIG);
+
+  for (const page of pages) {
+    for (const cardLink of page.html.matchAll(/class="card" href="[^"#]+(#[^"]+)"/g)) assert.match(cardLink[1], listPageAfterHash);
+  }
 });
